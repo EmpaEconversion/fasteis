@@ -264,10 +264,8 @@ class FitResult:
     stderr: dict[str, float] | None
     """Standard errors keyed by `Circuit.param_names()`.
 
-    Estimated from sqrt((J^T J)^-1 * chi / dof), where J is Jacobian, chi square
-    is over the whole fit, and dof = 2*n_freq - n_free_parameters.
-    Infinite or very large for parameters the data does not determine.
-    NaN for parameters held by `fixed`.
+    Estimated from sqrt of covariance diagonal. Infinite or very large for
+    parameters the data does not determine. NaN for parameters held by `fixed`.
     None when there are no degrees of freedom.
     """
     success: bool
