@@ -208,6 +208,53 @@ def test_fit_fixed_overrides_ml_guess() -> None:
     np.testing.assert_allclose(got, z, rtol=1e-3)
 
 
+METHODS = [
+    "levenberg_marquardt",
+    "particle_swarm",
+    "nelder_mead",
+    "differential_evolution",
+    "simulated_annealing",
+    "basin_hopping",
+]
+
+# time constants of 1e-4 s and 1e-1 s
+FAST_FIRST = {"R0.r": 5.0, "R1.r": 10.0, "C1.c": 1e-5, "R2.r": 20.0, "C2.c": 5e-3}
+SLOW_FIRST = {"R0.r": 5.0, "R1.r": 20.0, "C1.c": 5e-3, "R2.r": 10.0, "C2.c": 1e-5}
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_fit_returns_arcs_fastest_first(method: str) -> None:
+    """Starting with the slow arc first, params, stderr and circuit are all reordered."""
+    circuit = fasteis.Circuit("R0-(R1,C1)-(R2,C2)")
+    fast_first = circuit.with_named_values(FAST_FIRST)
+    z = _synthetic(fast_first)
+    rng = np.random.default_rng(0)
+    z = z * (1.0 + 0.01 * rng.standard_normal(z.shape))
+
+    expected = fast_first.fit(FREQS, list(z))
+    result = circuit.with_named_values(SLOW_FIRST).fit(FREQS, list(z), method=method, seed=1)
+
+    assert result.params == pytest.approx(FAST_FIRST, rel=0.05)
+    assert result.params == pytest.approx(expected.params, rel=1e-3)
+    assert result.stderr == pytest.approx(expected.stderr, rel=1e-2)
+    assert result.circuit.param_names() == circuit.param_names()
+    values = dict(zip(result.circuit.param_names(), result.circuit.param_values()))
+    assert values == result.params
+
+
+def test_fit_leaves_arcs_with_a_fixed_parameter_in_place() -> None:
+    """Sorting would report the held value under another name."""
+    circuit = fasteis.Circuit("R0-(R1,C1)-(R2,C2)").with_named_values(SLOW_FIRST)
+    z = _synthetic(circuit)
+
+    result = circuit.fit(FREQS, list(z), fixed=["R1.r"])
+
+    assert result.params["R1.r"] == SLOW_FIRST["R1.r"]
+    assert result.params == pytest.approx(SLOW_FIRST, rel=1e-4)
+    assert result.stderr is not None
+    assert np.isnan(result.stderr["R1.r"])
+
+
 def test_fit_fixed_list_rejects_circuit_without_values() -> None:
     """A list would hold a placeholder, so it needs a circuit with values."""
     circuit = fasteis.Circuit("R0-(R1,C1)")
