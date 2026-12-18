@@ -13,14 +13,26 @@
 
 A library for simulating EIS with equivalent circuits.
 
-`fasteis` uses a few tricks to make EIS fitting faster and more reliable:
+`fasteis` uses a few tricks to try to make equivalent circuit fitting faster and more reliable:
 
 - Small convolutional neural networks are used to automatically get good initial fit parameters
 - It is written in Rust with fast and numerically stable maths
 
-Builds on the excellent work from
-[`impedance.py`](https://github.com/ECSHackWeek/impedance.py) and
-[`PyEIS`](https://github.com/kbknudsen/PyEIS).
+There are many open-source EIS analysis libraries available.
+The `DearEIS` [JOSS paper](https://joss.theoj.org/papers/10.21105/joss.04808)
+includes more complete a useful summary of capabilities. These packages are more
+mature, and contain additional functionality like Kramers-Kronig testing and
+Distribution of Relaxation Times (DRT) analysis.
+
+- [`pyimpspec`](https://github.com/vyrjana/pyimpspec) / [`DearEIS`](https://github.com/vyrjana/DearEIS)
+- [`impedance.py`](https://github.com/ECSHackWeek/impedance.py)
+- [`PyEIS`](https://github.com/kbknudsen/PyEIS)
+- [`Zahner-Analysis-Python`](https://github.com/Zahner-elektrik/Zahner-Analysis-Python)
+- [`AutoEIS`](https://github.com/AUTODIAL/AutoEIS)
+
+The aim of `fasteis` is to be a small, fast, equivalent-circuit fitter that can
+be used in Python data-pipelines without heavy dependencies.
+It is also an experiment in using CNNs to help automate fitting.
 
 Quickstart:
 ```bash
