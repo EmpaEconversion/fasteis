@@ -137,6 +137,44 @@ def test_fit_reports_success_and_finite_stderr() -> None:
         assert value >= 0.0
 
 
+@pytest.mark.parametrize("r2", [1e13, 1e17, 1e42])
+def test_fit_undetermined_parameter_leaves_other_errors_alone(r2: float) -> None:
+    """An arc that never closes hides R2, the rest have errors close to a fit without R2."""
+    values = {"R0.r": 10.0, "R1.r": 100.0, "C1.c": 1e-5, "C2.c": 1e-2}
+    closed = fasteis.Circuit("R0-(R1,C1)-C2").with_named_values(values)
+    unclosed = fasteis.Circuit("R0-(R1,C1)-(R2,C2)").with_named_values({**values, "R2.r": r2})
+    z = _synthetic(closed)
+    rng = np.random.default_rng(0)
+    z = z * (1.0 + 0.005 * rng.standard_normal(z.shape))
+
+    expected = closed.fit(FREQS, list(z)).stderr
+    stderr = unclosed.fit(FREQS, list(z)).stderr
+
+    assert expected is not None
+    assert stderr is not None
+    assert stderr["R2.r"] > 1e3 * r2
+    for name, value in expected.items():
+        assert stderr[name] == pytest.approx(value, rel=0.2)
+
+
+def test_fit_interchangeable_resistors_have_infinite_errors() -> None:
+    """Only R0 + R1 is determined, the arc keeps finite errors."""
+    circuit = fasteis.Circuit("R0-R1-(R2,C2)").with_named_values(
+        {"R0.r": 10.0, "R1.r": 20.0, "R2.r": 100.0, "C2.c": 1e-5}
+    )
+    z = _synthetic(circuit)
+    rng = np.random.default_rng(0)
+    z = z * (1.0 + 0.005 * rng.standard_normal(z.shape))
+
+    stderr = circuit.fit(FREQS, list(z)).stderr
+
+    assert stderr is not None
+    assert np.isinf(stderr["R0.r"])
+    assert np.isinf(stderr["R1.r"])
+    assert stderr["R2.r"] < 1.0
+    assert stderr["C2.c"] < 1e-6
+
+
 def test_fit_rejects_mismatched_lengths() -> None:
     """Error on mismatched f and Z lengths."""
     circuit = fasteis.Series([fasteis.R(100.0)])
