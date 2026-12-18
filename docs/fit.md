@@ -48,6 +48,16 @@ You can force or disable the machine learning guess with:
 circ.fit(f, Z, guess_init=False)
 ```
 
+## Order of arcs
+
+Identical arcs in series are returned ordered in ascending time constant.
+
+E.g. `R0-(R1,C1)-(R2,C2)`, the two arcs are interchangeable. Guesses and fits
+order to make comparisons between fits easier. Arcs are sorted even if you
+supply starting values. Arcs with fixed parameters stay in place.
+
+Currently only sorts `(R,C)`, `(R,CPE)`, `K`, `Zarc`.
+
 ## Fixing parameters
 
 Hold parameters constant during the fit with `fixed`, using the names from

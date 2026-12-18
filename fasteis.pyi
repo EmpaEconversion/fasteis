@@ -485,6 +485,8 @@ class Circuit:
     ) -> FitResult:
         """Fit this circuit's parameters to a measured spectrum.
 
+        Interchangeable arcs are returned ordered fastest first.
+
         Args:
             frequencies: Frequencies in Hz, or a battery data format dataframe
                 with frequencies and impedances.

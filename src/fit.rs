@@ -15,7 +15,9 @@ use num_complex::Complex64;
 use rand::{Rng, SeedableRng};
 use rayon::prelude::*;
 
+use crate::arcs;
 use crate::circuit::{self, Node, Series};
+use crate::models::apply_permutation;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Weighting {
@@ -643,7 +645,7 @@ fn in_bounds_result(
 
 /// Assemble a `FitOutcome` from free parameter values: cost/chi_square/stderr
 /// are always recomputed as the params may not come directly from that solver's
-/// own endpoint.
+/// own endpoint. Interchangeable arcs are put fastest first.
 #[allow(clippy::too_many_arguments)] // threading the evaluation counter through
 fn build_outcome(
     problem: &Problem,
@@ -692,6 +694,12 @@ fn build_outcome(
     };
 
     let params = problem.expand(&params);
+    let order = arcs::fastest_first(
+        &circuit::with_param_values(&problem.topology, &params),
+        &problem.free,
+    );
+    let params = apply_permutation(&order, &params);
+    let stderr = stderr.map(|se| apply_permutation(&order, &se));
     FitOutcome {
         node: circuit::with_param_values(&problem.topology, &params),
         param_names: circuit::param_names(&problem.topology),
