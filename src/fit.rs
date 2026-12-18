@@ -76,7 +76,8 @@ pub struct FitOutcome {
     pub impedance_evals: u64,
     pub cost: f64,
     pub chi_square: f64,
-    /// Aligned with `params`, NaN for parameters held fixed.
+    /// Aligned with `params`, NaN for parameters held fixed and infinite for
+    /// parameters the data does not determine. None without spare degrees of freedom.
     pub stderr: Option<Vec<f64>>,
 }
 
@@ -643,6 +644,53 @@ fn in_bounds_result(
     }
 }
 
+/// Growth in a parameter's error from correlation with the others, beyond which
+/// the parameter counts as undetermined.
+const MAX_ERROR_INFLATION: f64 = 1e8;
+
+/// Floor on singular values of the unit-column Jacobian. Keeps rounding in a null
+/// direction from leaking into the errors of parameters outside it.
+const SINGULAR_VALUE_FLOOR: f64 = 1e-12;
+
+/// Standard error of each parameter for unit residual variance, the root diagonal
+/// of `(J^T J)^-1`. Infinite for parameters that the data does not determine.
+fn unit_stderr(columns: &[Vec<f64>]) -> Vec<f64> {
+    let m = columns.first().map_or(0, Vec::len);
+    let mut j = DMatrix::from_fn(m, columns.len(), |i, k| columns[k][i]);
+
+    // Unit columns make the singular values independent of parameter units
+    let norms: Vec<f64> = j.column_iter().map(|c| c.norm()).collect();
+    let usable = |norm: f64| norm.is_finite() && norm > 0.0;
+    for (mut column, &norm) in j.column_iter_mut().zip(&norms) {
+        if usable(norm) {
+            column /= norm;
+        } else {
+            column.fill(0.0);
+        }
+    }
+
+    let svd = j.svd(false, true);
+    let v_t = svd.v_t.expect("right singular vectors were requested");
+    norms
+        .iter()
+        .enumerate()
+        .map(|(k, &norm)| {
+            let inflation = v_t
+                .column(k)
+                .iter()
+                .zip(svd.singular_values.iter())
+                .map(|(v, s)| (v / s.max(SINGULAR_VALUE_FLOOR)).powi(2))
+                .sum::<f64>()
+                .sqrt();
+            if usable(norm) && inflation < MAX_ERROR_INFLATION {
+                inflation / norm
+            } else {
+                f64::INFINITY
+            }
+        })
+        .collect()
+}
+
 /// Assemble a `FitOutcome` from free parameter values: cost/chi_square/stderr
 /// are always recomputed as the params may not come directly from that solver's
 /// own endpoint. Interchangeable arcs are put fastest first.
@@ -675,21 +723,17 @@ fn build_outcome(
     let stderr = {
         let cols = jacobian_columns(problem, &params, omegas, z_measured, weights, evals);
         let m = cols.first().map_or(0, Vec::len);
-        let n = cols.len();
-        let j = DMatrix::from_fn(m, n, |i, jc| cols[jc][i]);
-        let dof = m as f64 - n as f64;
+        let dof = m as f64 - cols.len() as f64;
         if dof <= 0.0 {
             None
         } else {
-            let jtj = j.transpose() * &j;
-            jtj.try_inverse().map(|inv| {
-                let scale = chi_square / dof;
-                let mut full = vec![f64::NAN; problem.values.len()];
-                for (k, &i) in problem.free.iter().enumerate() {
-                    full[i] = (inv[(k, k)] * scale).sqrt();
-                }
-                full
-            })
+            let sigma = (chi_square / dof).sqrt();
+            let mut full = vec![f64::NAN; problem.values.len()];
+            for (&i, unit) in problem.free.iter().zip(unit_stderr(&cols)) {
+                // An exact fit has sigma = 0, and 0 * inf is NaN
+                full[i] = if unit.is_finite() { unit * sigma } else { unit };
+            }
+            Some(full)
         }
     };
 
@@ -1996,8 +2040,49 @@ mod tests {
     }
 
     #[test]
-    fn handles_rank_deficient_jacobian_without_panicking() {
-        // Far more parameters than independent data points -> JTJ is singular.
+    fn unit_stderr_matches_inverse_of_normal_matrix() {
+        let columns = vec![
+            vec![1.0, 2.0, 3.0, 4.0],
+            vec![1e6, -1e6, 2e6, 0.0],
+            vec![0.0, 1e-6, 1e-6, -3e-6],
+        ];
+        let j = DMatrix::from_fn(4, 3, |i, k| columns[k][i]);
+        let inverse = (j.transpose() * &j).try_inverse().unwrap();
+
+        for (k, got) in unit_stderr(&columns).into_iter().enumerate() {
+            let expected = inverse[(k, k)].sqrt();
+            assert!(
+                ((got - expected) / expected).abs() < 1e-9,
+                "parameter {k}: {got} vs {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn unit_stderr_is_infinite_only_for_undetermined_parameters() {
+        let well_determined = vec![1.0, 1.0, 1.0, 1.0];
+        let shared = vec![1.0, -2.0, 3.0, 5.0];
+        let expected = unit_stderr(&[well_determined.clone(), shared.clone()])[0];
+
+        let doubled = shared.iter().map(|v| 2.0 * v).collect();
+        let no_effect = vec![0.0; 4];
+        let not_finite = vec![f64::NAN; 4];
+        for undetermined in [
+            vec![shared.clone(), doubled],
+            vec![shared.clone(), no_effect],
+            vec![shared.clone(), not_finite],
+        ] {
+            let mut columns = vec![well_determined.clone()];
+            columns.extend(undetermined);
+            let got = unit_stderr(&columns);
+            assert!((got[0] - expected).abs() < 1e-9, "{got:?}");
+            assert_eq!(got[2], f64::INFINITY, "{got:?}");
+        }
+    }
+
+    #[test]
+    fn no_stderr_without_spare_degrees_of_freedom() {
+        // 5 parameters, 4 residuals
         let truth = vec![r(10.0), r(20.0), r(30.0), r(40.0), r(50.0)];
         let guess = vec![r(11.0), r(21.0), r(31.0), r(41.0), r(51.0)];
         let freqs = vec![1.0, 10.0];

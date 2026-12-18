@@ -262,12 +262,13 @@ class FitResult:
     params: dict[str, float]
     """Fitted values keyed by `Circuit.param_names()`."""
     stderr: dict[str, float] | None
-    """Standard errors of parameters, or None when they cannot be estimated.
+    """Standard errors keyed by `Circuit.param_names()`.
 
-    Taken from the diagonal of the inverted Gauss-Newton matrix, scaled by
-    `chi_square` for each degree of freedom. None when the fit has no spare
-    degrees of freedom, or when that matrix is singular. NaN for parameters
-    held by `fixed`.
+    Estimated from sqrt((J^T J)^-1 * chi / dof), where J is Jacobian, chi square
+    is over the whole fit, and dof = 2*n_freq - n_free_parameters.
+    Infinite or very large for parameters the data does not determine.
+    NaN for parameters held by `fixed`.
+    None when there are no degrees of freedom.
     """
     success: bool
     """Whether the optimiser reported convergence."""
